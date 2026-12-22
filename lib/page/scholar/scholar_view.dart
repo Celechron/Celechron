@@ -352,64 +352,62 @@ class ScholarPage extends StatelessWidget {
                         foreheadColor: CustomCupertinoDynamicColors
                             .cyan.darkColor
                             .withValues(alpha: 0.25),
-                        forehead: Obx(() => Row(children: [
-                              // University Icon
-                              Padding(
+                        forehead: Obx(() {
+                          final minutes = _scholarController
+                              .durationToLastUpdateCourse?.inMinutes;
+                          return Row(children: [
+                            // University Icon
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                  left: 12, top: 6, bottom: 6),
+                              child: Icon(
+                                Icons.calendar_month_rounded,
+                                color: CupertinoDynamicColor.resolve(
+                                    CupertinoColors.label, context),
+                                size: 18,
+                              ),
+                            ),
+                            Padding(
                                 padding: const EdgeInsets.only(
-                                    left: 12, top: 6, bottom: 6),
-                                child: Icon(
-                                  Icons.calendar_month_rounded,
-                                  color: CupertinoDynamicColor.resolve(
-                                      CupertinoColors.label, context),
-                                  size: 18,
-                                ),
+                                    left: 6, top: 6, bottom: 6),
+                                child: Text('课程',
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      overflow: TextOverflow.ellipsis,
+                                      color: CupertinoDynamicColor.resolve(
+                                          CupertinoColors.label, context),
+                                    ))),
+                            const Spacer(),
+                            // alert icon
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4, bottom: 4),
+                              child: Icon(
+                                minutes != null && minutes < 5
+                                    ? CupertinoIcons.check_mark_circled_solid
+                                    : CupertinoIcons
+                                        .exclamationmark_circle_fill,
+                                color: CupertinoDynamicColor.resolve(
+                                    CupertinoColors.label, context),
+                                size: 14,
                               ),
-                              Padding(
-                                  padding: const EdgeInsets.only(
-                                      left: 6, top: 6, bottom: 6),
-                                  child: Text('课程',
-                                      style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.bold,
-                                        overflow: TextOverflow.ellipsis,
-                                        color: CupertinoDynamicColor.resolve(
-                                            CupertinoColors.label, context),
-                                      ))),
-                              const Spacer(),
-                              // alert icon
-                              Padding(
-                                padding:
-                                    const EdgeInsets.only(top: 4, bottom: 4),
-                                child: Icon(
-                                  _scholarController.durationToLastUpdateCourse
-                                              .inMinutes <
-                                          5
-                                      ? CupertinoIcons.check_mark_circled_solid
-                                      : CupertinoIcons
-                                          .exclamationmark_circle_fill,
-                                  color: CupertinoDynamicColor.resolve(
-                                      CupertinoColors.label, context),
-                                  size: 14,
-                                ),
-                              ),
-                              Padding(
-                                  padding: const EdgeInsets.only(
-                                      left: 4, top: 4, bottom: 4, right: 16),
-                                  child: Text(
-                                      _scholarController
-                                                  .durationToLastUpdateCourse
-                                                  .inMinutes >
-                                              10000000
-                                          ? '获取数据时遇到问题'
-                                          : '更新于 ${_scholarController.durationToLastUpdateCourse.inMinutes} 分钟前',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.bold,
-                                        overflow: TextOverflow.ellipsis,
-                                        color: CupertinoDynamicColor.resolve(
-                                            CupertinoColors.label, context),
-                                      )))
-                            ])),
+                            ),
+                            Padding(
+                                padding: const EdgeInsets.only(
+                                    left: 4, top: 4, bottom: 4, right: 16),
+                                child: Text(
+                                    minutes == null
+                                        ? '获取数据时遇到问题'
+                                        : '更新于 $minutes 分钟前',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold,
+                                      overflow: TextOverflow.ellipsis,
+                                      color: CupertinoDynamicColor.resolve(
+                                          CupertinoColors.label, context),
+                                    )))
+                          ]);
+                        }),
                         child: Column(
                           children: [
                             const SizedBox(height: 16),

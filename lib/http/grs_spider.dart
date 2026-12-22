@@ -275,7 +275,8 @@ class GrsSpider implements Spider {
   // 返回一堆错误信息，如果有的话。看看返回的List是不是空的就知道刷新是否成功。
   @override
   Future<EverythingTuple> getEverything(
-      {void Function(EverythingTuple partial)? onProgress}) async {
+      {void Function(EverythingTuple partial)? onProgress,
+      TimetableRefreshScope? timetableScope}) async {
     // 返回值初始化
     var outSemesters = <Semester>[];
     var outGrades = <Grade>[];
@@ -322,6 +323,7 @@ class GrsSpider implements Spider {
     var calendarUnpublished = 0;
     // 查课表
     var timetableFetches = <Future<String?>>[];
+    var requestedTimetable = false;
     var cancelTimetableFetch = false;
     // 查考试（暂时只有研究生使用，本科生是一下子拿完所有的）
     var examFetches = <Future<String?>>[];
@@ -478,61 +480,80 @@ class GrsSpider implements Spider {
       }
 
       for (var season in ['1|秋', '1|冬', '2|春', '2|夏']) {
+        if (!(timetableScope?.includes(
+                queryAcademicYear, season.startsWith('1')) ??
+            true)) {
+          continue;
+        }
+        requestedTimetable = true;
         if (timetableFetches.isEmpty) {
           timetableFetches.add(handleTimetable(season));
         } else {
           timetableFetches.first = timetableFetches.first.then((value) async {
             var res = await handleTimetable(season);
+            if (timetableScope != null &&
+                res != null &&
+                !isDegradedRefreshText(res)) {
+              return res;
+            }
             return value ?? res;
           });
         }
       }
 
       // 研究生课
-      timetableFetches.add(_fetchWithRetry(
-              () => _grsNew.getTimetable(_httpClient, yearEnroll, 13))
-          .then((value) {
-        for (var e in value.item2) {
-          outSemesters[semesterIndexMap['$queryAcademicYear-1']!]
-              .addSession(e, '$queryAcademicYear-1', true);
-        }
-        return value.item1?.toString();
-      }).catchError((Object error, StackTrace stackTrace) =>
-              _describeRefreshFailure(error, stackTrace,
-                  source: 'grsNew($queryAcademicYear-1, 13)')));
-      timetableFetches.add(_fetchWithRetry(
-              () => _grsNew.getTimetable(_httpClient, yearEnroll, 14))
-          .then((value) {
-        for (var e in value.item2) {
-          outSemesters[semesterIndexMap['$queryAcademicYear-1']!]
-              .addSession(e, '$queryAcademicYear-1', true);
-        }
-        return value.item1?.toString();
-      }).catchError((Object error, StackTrace stackTrace) =>
-              _describeRefreshFailure(error, stackTrace,
-                  source: 'grsNew($queryAcademicYear-1, 14)')));
-      timetableFetches.add(_fetchWithRetry(
-              () => _grsNew.getTimetable(_httpClient, yearEnroll, 11))
-          .then((value) {
-        for (var e in value.item2) {
-          outSemesters[semesterIndexMap['$queryAcademicYear-2']!]
-              .addSession(e, '$queryAcademicYear-2', true);
-        }
-        return value.item1?.toString();
-      }).catchError((Object error, StackTrace stackTrace) =>
-              _describeRefreshFailure(error, stackTrace,
-                  source: 'grsNew($queryAcademicYear-2, 11)')));
-      timetableFetches.add(_fetchWithRetry(
-              () => _grsNew.getTimetable(_httpClient, yearEnroll, 12))
-          .then((value) {
-        for (var e in value.item2) {
-          outSemesters[semesterIndexMap['$queryAcademicYear-2']!]
-              .addSession(e, '$queryAcademicYear-2', true);
-        }
-        return value.item1?.toString();
-      }).catchError((Object error, StackTrace stackTrace) =>
-              _describeRefreshFailure(error, stackTrace,
-                  source: 'grsNew($queryAcademicYear-2, 12)')));
+      if (timetableScope?.includes(queryAcademicYear, true) ?? true) {
+        timetableFetches.add(_fetchWithRetry(
+                () => _grsNew.getTimetable(_httpClient, yearEnroll, 13))
+            .then((value) {
+          for (var e in value.item2) {
+            outSemesters[semesterIndexMap['$queryAcademicYear-1']!]
+                .addSession(e, '$queryAcademicYear-1', true);
+          }
+          return value.item1?.toString();
+        }).catchError((Object error, StackTrace stackTrace) =>
+                _describeRefreshFailure(error, stackTrace,
+                    source: 'grsNew($queryAcademicYear-1, 13)')));
+      }
+      if (timetableScope?.includes(queryAcademicYear, true) ?? true) {
+        timetableFetches.add(_fetchWithRetry(
+                () => _grsNew.getTimetable(_httpClient, yearEnroll, 14))
+            .then((value) {
+          for (var e in value.item2) {
+            outSemesters[semesterIndexMap['$queryAcademicYear-1']!]
+                .addSession(e, '$queryAcademicYear-1', true);
+          }
+          return value.item1?.toString();
+        }).catchError((Object error, StackTrace stackTrace) =>
+                _describeRefreshFailure(error, stackTrace,
+                    source: 'grsNew($queryAcademicYear-1, 14)')));
+      }
+      if (timetableScope?.includes(queryAcademicYear, false) ?? true) {
+        timetableFetches.add(_fetchWithRetry(
+                () => _grsNew.getTimetable(_httpClient, yearEnroll, 11))
+            .then((value) {
+          for (var e in value.item2) {
+            outSemesters[semesterIndexMap['$queryAcademicYear-2']!]
+                .addSession(e, '$queryAcademicYear-2', true);
+          }
+          return value.item1?.toString();
+        }).catchError((Object error, StackTrace stackTrace) =>
+                _describeRefreshFailure(error, stackTrace,
+                    source: 'grsNew($queryAcademicYear-2, 11)')));
+      }
+      if (timetableScope?.includes(queryAcademicYear, false) ?? true) {
+        timetableFetches.add(_fetchWithRetry(
+                () => _grsNew.getTimetable(_httpClient, yearEnroll, 12))
+            .then((value) {
+          for (var e in value.item2) {
+            outSemesters[semesterIndexMap['$queryAcademicYear-2']!]
+                .addSession(e, '$queryAcademicYear-2', true);
+          }
+          return value.item1?.toString();
+        }).catchError((Object error, StackTrace stackTrace) =>
+                _describeRefreshFailure(error, stackTrace,
+                    source: 'grsNew($queryAcademicYear-2, 12)')));
+      }
 
       // 研究生课考试
       examFetches.add(_fetchWithRetry(
@@ -575,8 +596,17 @@ class GrsSpider implements Spider {
       return null;
     }));
     // 课表
-    fetches.add(Future.wait(timetableFetches)
-        .then((value) => value.firstWhereOrNull((e) => e != null)));
+    fetches.add(Future.wait(timetableFetches).then((value) {
+      if (timetableScope != null && !requestedTimetable) {
+        return '所选学期不在课表请求范围内';
+      }
+      if (timetableScope != null) {
+        final failure = value
+            .firstWhereOrNull((e) => e != null && !isDegradedRefreshText(e));
+        if (failure != null) return failure;
+      }
+      return value.firstWhereOrNull((e) => e != null);
+    }));
 
     // 本科生课考试
     fetches.add(_fetchWithRetry(() => _zdbk.getExamsDto(_httpClient))
@@ -688,7 +718,7 @@ class GrsSpider implements Spider {
           fetchSequence: fetchSequenceGrs,
           semesterFetchIndices: const [0, 1, 2, 3, 4, 5],
           loginErrorMessages: loginErrorMessages,
-          semesters: outSemesters,
+          semesters: timetableScope == null ? outSemesters : <Semester>[],
           grades: outGrades,
           majorGrade: outMajorGrade,
           specialDates: outSpecialDates,
@@ -699,6 +729,7 @@ class GrsSpider implements Spider {
     // await一下，等待所有请求完成。然后，删除不包含考试、成绩、课程的空学期
     var fetchErrorMessages = await Future.wait(fetches).whenComplete(() {
       outSemesters.removeWhere((e) =>
+          e.name != timetableScope?.semesterName &&
           e.grades.isEmpty &&
           e.sessions.isEmpty &&
           e.exams.isEmpty &&
@@ -736,7 +767,14 @@ class GrsSpider implements Spider {
       );
     }
 
+    final timetableError = fetchErrorMessages[1];
+    timetableScope?.restoreTimetables(outSemesters,
+        failed:
+            timetableError != null && !isDegradedRefreshText(timetableError));
     for (var semester in outSemesters) {
+      if (timetableScope?.previousSemesters.contains(semester) ?? false) {
+        continue;
+      }
       var toRemove = semester.courses.keys.toList();
       var toAdd = semester.courses.values
           .map((e) => MapEntry(e.id ?? e.name + e.toString(), e))

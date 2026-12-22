@@ -13,7 +13,7 @@ class ScholarController extends GetxController {
   final _option = Get.find<Option>(tag: 'option');
 
   final Rx<Duration> _durationToLastUpdateGrade = const Duration().obs;
-  final Rx<Duration> _durationToLastUpdateCourse = const Duration().obs;
+  final _timetableClock = DateTime.now().obs;
   final Rx<Duration> _durationToLastUpdateHomework = const Duration().obs;
 
   // 直接初始化为 0，避免 late final 的初始化时机问题
@@ -111,7 +111,14 @@ class ScholarController extends GetxController {
   }
 
   Duration get durationToLastUpdateGrade => _durationToLastUpdateGrade.value;
-  Duration get durationToLastUpdateCourse => _durationToLastUpdateCourse.value;
+  Duration? get durationToLastUpdateCourse {
+    final updatedAt = scholar.timetableUpdatedAt[selectedSemester.name];
+    final now = _timetableClock.value;
+    if (updatedAt == null) return null;
+    final elapsed = now.difference(updatedAt);
+    return elapsed.isNegative ? Duration.zero : elapsed;
+  }
+
   Duration get durationToLastUpdateHomework =>
       _durationToLastUpdateHomework.value;
 
@@ -152,8 +159,7 @@ class ScholarController extends GetxController {
   void _updateDurations() {
     _durationToLastUpdateGrade.value =
         DateTime.now().difference(_scholar.value.lastUpdateTimeGrade);
-    _durationToLastUpdateCourse.value =
-        DateTime.now().difference(_scholar.value.lastUpdateTimeCourse);
+    _timetableClock.value = DateTime.now();
     _durationToLastUpdateHomework.value =
         DateTime.now().difference(_scholar.value.lastUpdateTimeHomework);
   }
@@ -167,6 +173,8 @@ class ScholarController extends GetxController {
       // 异步刷新开启时，每合并一部分数据就刷新界面和“更新于”时长
       return await _scholar.value
           .refresh(
+              timetableSemester:
+                  semesters.isEmpty ? null : selectedSemester.name,
               onPartialUpdate: () {
                 _scholar.refresh();
                 _updateDurations();

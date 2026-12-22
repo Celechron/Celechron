@@ -106,6 +106,49 @@ class Semester {
   // 所有课程（几乎没用，绘制课程表是要分学期的，看下面的）
   List<Session> get sessions => _sessions;
 
+  void restoreTimetableFrom(Semester previous) {
+    _invalidatePeriodsCache();
+    _sessions
+      ..clear()
+      ..addAll(previous.sessions
+          .map((session) => Session.fromJson(session.toJson())));
+    _courses.removeWhere((_, course) =>
+        course.sessions.isNotEmpty &&
+        course.grade == null &&
+        course.exams.isEmpty);
+    for (final course in _courses.values) {
+      course.sessions.clear();
+    }
+    final semesterId = name.replaceFirst('秋冬', '-1').replaceFirst('春夏', '-2');
+    for (final previousCourse in previous.courses.values) {
+      if (previousCourse.sessions.isEmpty) continue;
+      final key = '$semesterId${previousCourse.name}';
+      final current = _courses[key];
+      if (current == null) {
+        final course = Course.fromGrsSession(previousCourse.sessions.first)
+          ..id = previousCourse.id
+          ..teacher = previousCourse.teacher
+          ..online = previousCourse.online
+          ..type = previousCourse.type
+          ..credit = previousCourse.credit
+          ..sessions = previousCourse.sessions
+              .map((session) => Session.fromJson(session.toJson()))
+              .toList();
+        _courses[key] = course;
+      } else {
+        current
+          ..id = previousCourse.id ?? current.id
+          ..confirmed = previousCourse.confirmed
+          ..teacher = previousCourse.teacher
+          ..online = previousCourse.online
+          ..type = previousCourse.type
+          ..sessions = previousCourse.sessions
+              .map((session) => Session.fromJson(session.toJson()))
+              .toList();
+      }
+    }
+  }
+
   void mergePartialFrom(Semester incoming) {
     // 用于部分刷新失败时补充新数据；空或不完整对象不得替换已有课程安排。
     Course? matchingCourse(Course incomingCourse) {

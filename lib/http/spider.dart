@@ -9,6 +9,29 @@ import 'package:celechron/model/todo.dart';
 typedef EverythingTuple = Tuple7<List<String?>, List<String?>, List<Semester>,
     List<Grade>, List<double>, Map<DateTime, String>, List<Todo>>;
 
+class TimetableRefreshScope {
+  final String semesterName;
+  final List<Semester> previousSemesters;
+
+  const TimetableRefreshScope(this.semesterName, this.previousSemesters);
+
+  bool includes(String year, bool autumnWinter) =>
+      semesterName == '$year${autumnWinter ? '秋冬' : '春夏'}';
+
+  void restoreTimetables(List<Semester> semesters, {required bool failed}) {
+    for (final previous in previousSemesters) {
+      if (!failed && previous.name == semesterName) continue;
+      final index = semesters.indexWhere((item) => item.name == previous.name);
+      if (index < 0) {
+        semesters.add(previous);
+      } else {
+        semesters[index].restoreTimetableFrom(previous);
+      }
+    }
+    semesters.sort((a, b) => b.name.compareTo(a.name));
+  }
+}
+
 /// 单个抓取模块的状态（供刷新状态文案使用）
 enum FetchModuleState { pending, success, failed }
 
@@ -55,7 +78,8 @@ abstract class Spider {
   /// onProgress：异步刷新用。每完成一个顶层抓取任务，就带着当前已累积的数据回调一次；
   /// 传 null 则行为与原来完全一致。
   Future<EverythingTuple> getEverything(
-      {void Function(EverythingTuple partial)? onProgress}) async {
+      {void Function(EverythingTuple partial)? onProgress,
+      TimetableRefreshScope? timetableScope}) async {
     throw UnimplementedError();
   }
 }
