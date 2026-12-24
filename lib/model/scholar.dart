@@ -32,6 +32,7 @@ class Scholar {
   bool isLogan = false;
   DateTime lastUpdateTimeGrade = DateTime.parse("20010101");
   DateTime lastUpdateTimeCourse = DateTime.parse("20010101");
+  final timetableUpdatedAt = <String, DateTime>{};
   DateTime lastUpdateTimeHomework = DateTime.parse("20010101");
 
   // 爬虫区
@@ -96,11 +97,10 @@ class Scholar {
 
   Semester get thisSemester {
     if (semesters.length > 1) {
-      if (semesters[1]
-          .periods
-          .last
-          .endTime
-          .isAfter(DateTime.now().subtract(const Duration(days: 14)))) {
+      final recentPeriods = semesters[1].periods;
+      if (recentPeriods.isNotEmpty &&
+          recentPeriods.last.endTime
+              .isAfter(DateTime.now().subtract(const Duration(days: 14)))) {
         return semesters[1];
       } else {
         return semesters[0];
@@ -184,6 +184,7 @@ class Scholar {
     isLogan = false;
     lastUpdateTimeGrade = DateTime.parse("20010101");
     lastUpdateTimeCourse = DateTime.parse("20010101");
+    timetableUpdatedAt.clear();
     lastUpdateTimeHomework = DateTime.parse("20010101");
     _spider?.logout();
     await _db?.removeScholar();
@@ -194,6 +195,7 @@ class Scholar {
   // 刷新数据
   Future<List<String?>> refresh({
     RefreshOrigin origin = RefreshOrigin.foreground,
+    String? timetableSemester,
     void Function()? onPartialUpdate,
     void Function(List<ModuleFetchStatus> statuses)? onFetchStatus,
     void Function()? onBackgroundYield,
@@ -202,7 +204,10 @@ class Scholar {
       origin: origin,
       action: () => RefreshCoordinator.run(
         account: username ?? '<unknown>',
-        operation: 'refresh',
+        operation: timetableSemester == null
+            ? 'refresh'
+            : 'refresh-timetable:$timetableSemester',
+        shareForegroundOperation: timetableSemester == null ? null : 'refresh',
         origin: origin,
         refreshId: DiagnosticLogService.instance.currentRefreshId ?? 'unknown',
         action: () async {
@@ -228,6 +233,9 @@ class Scholar {
             return <String?>[];
           }
           return _refreshInternal(
+            timetableScope: timetableSemester == null
+                ? null
+                : TimetableRefreshScope(timetableSemester, List.of(semesters)),
             onPartialUpdate: onPartialUpdate,
             onFetchStatus: onFetchStatus,
           );
@@ -241,6 +249,7 @@ class Scholar {
   }
 
   Future<List<String?>> _refreshInternal({
+    TimetableRefreshScope? timetableScope,
     void Function()? onPartialUpdate,
     void Function(List<ModuleFetchStatus> statuses)? onFetchStatus,
   }) async {
@@ -275,18 +284,30 @@ class Scholar {
         ]);
       }
       var wantProgress = useAsyncRefresh || onFetchStatus != null;
+      DateTime? scopedTimetableUpdatedAt;
       return await _spider
               ?.getEverything(
+                  timetableScope: timetableScope,
                   onProgress: wantProgress
                       ? (partial) {
                           if (useAsyncRefresh) {
                             try {
-                              _applyFetchResult(partial, partial: true);
+                              _applyFetchResult(partial,
+                                  partial: true,
+                                  preparedSemesters: timetableScope != null);
                               // 已成功板块立即打上“更新于”时间戳；
                               // 未完成/失败的板块被 updateLastUpdateTime 的
                               // 关键字守卫（“查询进行中”/“查询出错”）拦下
                               if (partial.item1.every((e) => e == null)) {
-                                updateLastUpdateTime(partial.item2);
+                                updateLastUpdateTime(partial.item2,
+                                    updateCourse: timetableScope == null);
+                                if (timetableScope != null &&
+                                    partial.item3.isNotEmpty) {
+                                  timetableUpdatedAt[
+                                          timetableScope.semesterName] =
+                                      scopedTimetableUpdatedAt ??=
+                                          DateTime.now();
+                                }
                               }
                               onPartialUpdate();
                             } catch (e) {
@@ -322,9 +343,24 @@ class Scholar {
               }
             }
             if (value.item1.every((e) => e == null)) {
-              updateLastUpdateTime(value.item2);
+              updateLastUpdateTime(value.item2,
+                  updateCourse: timetableScope == null);
+              final timetableIndex = fetchLabels.indexOf('课表');
+              if (timetableIndex >= 0 &&
+                  timetableIndex < value.item2.length &&
+                  value.item2[timetableIndex] == null) {
+                final now = DateTime.now();
+                if (timetableScope == null) {
+                  for (final semester in value.item3) {
+                    timetableUpdatedAt[semester.name] = now;
+                  }
+                } else {
+                  timetableUpdatedAt[timetableScope.semesterName] =
+                      scopedTimetableUpdatedAt ?? now;
+                }
+              }
             }
-            _applyFetchResult(value);
+            _applyFetchResult(value, preparedSemesters: timetableScope != null);
 
             // 终态补发：最后完成的模块不会触发 onProgress，只能在这里定论
             emitStatuses(value.item2);
@@ -347,7 +383,8 @@ class Scholar {
   // 把一次抓取结果合并进当前对象。partial 为 true 表示异步刷新的中间态：
   // 空数据、有报错或尚未抓完的部分会被 setScholar 的守卫拦下，保留原值；
   // 实践学分成功与否要等全部抓完才能判定，中间态一律保持不变。
-  void _applyFetchResult(EverythingTuple value, {bool partial = false}) {
+  void _applyFetchResult(EverythingTuple value,
+      {bool partial = false, bool preparedSemesters = false}) {
     final tempGrades = <String, List<Grade>>{};
     final courseIdMappingList =
         Get.find<OptionController>(tag: 'optionController').courseIdMappingList;
@@ -380,12 +417,21 @@ class Scholar {
     }
 
     setScholar(value.item2, value.item3, tempGrades, value.item5, value.item6,
-        value.item7, tempPracticeSnapshot);
+        value.item7, tempPracticeSnapshot,
+        preparedSemesters: preparedSemesters,
+        gradesSucceeded: preparedSemesters
+            ? _spider!.fetchLabels.asMap().entries.every((entry) =>
+                !entry.value.contains('成绩') ||
+                (entry.key < value.item2.length &&
+                    value.item2[entry.key] == null))
+            : null);
 
     // 保研成绩，只取第一次
     var netGrades = grades.values.map((e) => e.first);
     if (netGrades.isNotEmpty) {
       gpa = GpaHelper.calculateGpa(netGrades).item1;
+    } else if (preparedSemesters) {
+      gpa = [0.0, 0.0, 0.0, 0.0];
     }
     // 出国成绩，取最高的一次
     var aboardNetGrades = grades.values.map((e) {
@@ -399,10 +445,12 @@ class Scholar {
       credit = result.item2;
     } else {
       credit = 0.0;
+      if (preparedSemesters) aboardGpa = [0.0, 0.0, 0.0, 0.0];
     }
   }
 
-  void updateLastUpdateTime(List<String?> errorMessage) {
+  void updateLastUpdateTime(List<String?> errorMessage,
+      {bool updateCourse = true}) {
     var errorItems = ["成绩", "课表", "作业"];
     var errorResult = [false, false, false];
 
@@ -417,7 +465,7 @@ class Scholar {
     if (!errorResult[0]) {
       lastUpdateTimeGrade = DateTime.now();
     }
-    if (!errorResult[1]) {
+    if (updateCourse && !errorResult[1]) {
       lastUpdateTimeCourse = DateTime.now();
     }
     if (!errorResult[2]) {
@@ -432,7 +480,9 @@ class Scholar {
       List<double> tempMajorGpaAndCredit,
       Map<DateTime, String> tempSpecialDates,
       List<Todo> tempTodos,
-      PracticeScoreSnapshot? tempPracticeSnapshot) {
+      PracticeScoreSnapshot? tempPracticeSnapshot,
+      {bool preparedSemesters = false,
+      bool? gradesSucceeded}) {
     // 各模块独立降级：某一来源失败时保留该模块旧数据，不阻断其它成功结果。
     var errorItems = ["成绩", "主修", "课表", "作业", "实践"];
     var errorResult = [false, false, false, false, false];
@@ -451,13 +501,14 @@ class Scholar {
     if (tempSpecialDates.isNotEmpty) {
       specialDates = tempSpecialDates;
     }
-    if (errorResult[0] == false && tempGrades.isNotEmpty) {
+    if ((gradesSucceeded ?? !errorResult[0]) &&
+        (preparedSemesters || tempGrades.isNotEmpty)) {
       grades = tempGrades;
     }
     if (errorResult[1] == false && tempMajorGpaAndCredit.isNotEmpty) {
       majorGpaAndCredit = tempMajorGpaAndCredit;
     }
-    if (errorResult[2] == false && tempSemesters.isNotEmpty) {
+    if ((!errorResult[2] || preparedSemesters) && tempSemesters.isNotEmpty) {
       semesters = tempSemesters;
     } else if (tempSemesters.isNotEmpty) {
       // 降级刷新只合并可用片段，避免不完整新对象覆盖已有课表明细。
@@ -466,11 +517,11 @@ class Scholar {
             semesters.indexWhere((semester) => semester.name == incoming.name);
         if (existingIndex < 0) {
           semesters.add(incoming);
-        } else {
+        } else if (!identical(semesters[existingIndex], incoming)) {
           semesters[existingIndex].mergePartialFrom(incoming);
         }
       }
-      semesters.sort((a, b) => b.name.compareTo(a.name));
+      semesters.sort(Semester.newestFirst);
     }
     if (errorResult[3] == false) {
       todos = tempTodos;
@@ -517,6 +568,8 @@ class Scholar {
           specialDates.map((k, v) => MapEntry(k.toIso8601String(), v)),
       'lastUpdateTimeGrade': lastUpdateTimeGrade.toIso8601String(),
       'lastUpdateTimeCourse': lastUpdateTimeCourse.toIso8601String(),
+      'timetableUpdatedAt': timetableUpdatedAt
+          .map((key, value) => MapEntry(key, value.toIso8601String())),
       'lastUpdateTimeHomework': lastUpdateTimeHomework.toIso8601String(),
       'todos': todos,
       'pt2': pt2,
@@ -582,6 +635,11 @@ class Scholar {
   }
 
   Scholar.fromJson(Map<String, dynamic> json) {
+    for (final entry
+        in (asStringMap(json['timetableUpdatedAt']) ?? const {}).entries) {
+      final date = asDateTime(entry.value);
+      if (date != null) timetableUpdatedAt[entry.key] = date;
+    }
     username = asString(json['username']); // <=0.2.6 Compatibility
     password = asString(json['password']); // <=0.2.6 Compatibility
 
@@ -598,6 +656,7 @@ class Scholar {
       }
     }
 
+    semesters.sort(Semester.newestFirst);
     grades = {};
     final rawGrades = asStringMap(json['grades']) ?? const {};
     for (final entry in rawGrades.entries) {

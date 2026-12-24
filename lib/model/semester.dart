@@ -12,6 +12,17 @@ import 'session.dart';
 class Semester {
   // 学期名称
   final String name;
+
+  static int newestFirst(Semester a, Semester b) {
+    String sortKey(String name) {
+      if (name.endsWith('春夏')) return '${name.substring(0, name.length - 2)}-2';
+      if (name.endsWith('秋冬')) return '${name.substring(0, name.length - 2)}-1';
+      return name;
+    }
+
+    return sortKey(b.name).compareTo(sortKey(a.name));
+  }
+
   final Map<String, Course> _courses;
   final List<Exam> _exams;
   final List<Grade> _grades;
@@ -105,6 +116,113 @@ class Semester {
 
   // 所有课程（几乎没用，绘制课程表是要分学期的，看下面的）
   List<Session> get sessions => _sessions;
+
+  void restoreTimetableFrom(Semester previous) {
+    _invalidatePeriodsCache();
+    _sessions
+      ..clear()
+      ..addAll(previous.sessions
+          .map((session) => Session.fromJson(session.toJson())));
+    _courses.removeWhere((_, course) =>
+        course.sessions.isNotEmpty &&
+        course.grade == null &&
+        course.exams.isEmpty);
+    for (final course in _courses.values) {
+      course.sessions.clear();
+    }
+    final semesterId = name.replaceFirst('秋冬', '-1').replaceFirst('春夏', '-2');
+    for (final previousCourse in previous.courses.values) {
+      if (previousCourse.sessions.isEmpty) continue;
+      final key = '$semesterId${previousCourse.name}';
+      final current = _courses[key];
+      if (current == null) {
+        final course = Course.fromGrsSession(previousCourse.sessions.first)
+          ..id = previousCourse.id
+          ..teacher = previousCourse.teacher
+          ..online = previousCourse.online
+          ..type = previousCourse.type
+          ..credit = previousCourse.credit
+          ..sessions = previousCourse.sessions
+              .map((session) => Session.fromJson(session.toJson()))
+              .toList();
+        _courses[key] = course;
+      } else {
+        current
+          ..id = previousCourse.id ?? current.id
+          ..confirmed = previousCourse.confirmed
+          ..teacher = previousCourse.teacher
+          ..online = previousCourse.online
+          ..type = previousCourse.type
+          ..sessions = previousCourse.sessions
+              .map((session) => Session.fromJson(session.toJson()))
+              .toList();
+      }
+    }
+  }
+
+  void restoreAcademicDataFrom(Semester previous,
+      {required bool calendar, required bool exams, required bool grades}) {
+    if (calendar || exams) _invalidatePeriodsCache();
+    if (calendar) {
+      _sessionToTime = previous._sessionToTime;
+      _dayOfWeekToDays = previous._dayOfWeekToDays;
+      _holidays = previous._holidays;
+      _exchanges = previous._exchanges;
+    }
+    if (exams) {
+      _exams
+        ..clear()
+        ..addAll(previous._exams);
+      for (final course in _courses.values) {
+        course.exams.clear();
+      }
+    }
+    if (grades) {
+      _grades
+        ..clear()
+        ..addAll(previous._grades);
+      gpa = List.of(previous.gpa);
+      credits = previous.credits;
+      for (final course in _courses.values) {
+        course.grade = null;
+      }
+    }
+    final semesterId = name.replaceFirst('秋冬', '-1').replaceFirst('春夏', '-2');
+    for (final old in previous.courses.values) {
+      final grade = grades ? old.grade : null;
+      final oldExams = exams ? old.exams : const <Exam>[];
+      if (grade == null && oldExams.isEmpty) continue;
+      final key = '$semesterId${old.name}';
+      final course = _courses.putIfAbsent(key, () {
+        final copy = Course.fromJson(old.toJson());
+        return copy
+          ..sessions.clear()
+          ..exams.clear()
+          ..grade = null;
+      });
+      course.id ??= old.id;
+      if (grade != null) course.completeGrade(grade);
+      course.exams.addAll(oldExams);
+    }
+    _courses.removeWhere((_, course) =>
+        course.sessions.isEmpty &&
+        course.exams.isEmpty &&
+        course.grade == null);
+    for (final session in _sessions) {
+      final course = _courses['$semesterId${session.name}'];
+      if (course == null) continue;
+      session.id = course.id;
+      if (session.location == null && course.grade?.isOnline == true) {
+        session.location = '线上';
+      }
+    }
+    for (final course in _courses.values) {
+      for (final session in course.sessions) {
+        session.id = course.id;
+      }
+    }
+    _invalidatePeriodsCache();
+  }
 
   void mergePartialFrom(Semester incoming) {
     // 用于部分刷新失败时补充新数据；空或不完整对象不得替换已有课程安排。
