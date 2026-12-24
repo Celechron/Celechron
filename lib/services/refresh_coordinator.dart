@@ -263,6 +263,7 @@ class RefreshCoordinator {
     required String refreshId,
     required Future<T> Function() action,
     T Function()? backgroundYieldResult,
+    String? shareForegroundOperation,
     @visibleForTesting RefreshCoordinationStore? coordinationStore,
   }) {
     final store = coordinationStore ?? _defaultStore;
@@ -284,6 +285,7 @@ class RefreshCoordinator {
       refreshId: refreshId,
       action: action,
       backgroundYieldResult: backgroundYieldResult,
+      shareForegroundOperation: shareForegroundOperation,
       store: store,
     );
   }
@@ -319,11 +321,18 @@ class RefreshCoordinator {
     required Future<T> Function() action,
     required T Function()? backgroundYieldResult,
     required RefreshCoordinationStore store,
+    String? shareForegroundOperation,
   }) {
     // 锁键使用账号哈希，避免锁文件名泄露明文账号。
     final accountKey = sha256.convert(utf8.encode(account)).toString();
     final flightKey = '$accountKey:$operation';
-    final pending = _inProcessFlights[flightKey];
+    final other =
+        origin == RefreshOrigin.foreground && shareForegroundOperation != null
+            ? _inProcessFlights['$accountKey:$shareForegroundOperation']
+            : null;
+    final pending = other?.origin == RefreshOrigin.foreground
+        ? other
+        : _inProcessFlights[flightKey];
     if (pending != null) {
       if (origin == RefreshOrigin.background &&
           pending.origin != RefreshOrigin.background &&
@@ -333,7 +342,9 @@ class RefreshCoordinator {
       DiagnosticLogService.instance.record(
         module: 'refresh',
         operation: 'shareFlight',
-        message: '同账号同操作已共享正在执行的 Future',
+        message: identical(pending, other)
+            ? '同账号已共享正在执行的前台全量刷新'
+            : '同账号同操作已共享正在执行的 Future',
         relatedRefreshId: pending.ownerRefreshId,
         origin: origin,
       );

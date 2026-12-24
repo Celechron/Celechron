@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:celechron/database/database_helper.dart';
+import 'package:celechron/http/zjuServices/exceptions.dart';
 import 'package:celechron/utils/tuple.dart';
 
 import 'package:celechron/model/grade.dart';
@@ -18,17 +21,55 @@ class TimetableRefreshScope {
   bool includes(String year, bool autumnWinter) =>
       semesterName == '$year${autumnWinter ? '秋冬' : '春夏'}';
 
-  void restoreTimetables(List<Semester> semesters, {required bool failed}) {
+  bool keepsSemester(String name) =>
+      name == semesterName ||
+      previousSemesters.any((item) => item.name == name);
+
+  List<Semester> prepareSemesters(
+      List<Semester> semesters, List<String?> errors, List<String> labels) {
+    bool failed(String module) => labels.asMap().entries.any((entry) =>
+        entry.value.contains(module) &&
+        errors[entry.key] != null &&
+        (module != '校历' || !isDegradedRefreshText(errors[entry.key])));
+
+    final timetableFailed =
+        errors[1] != null && !isDegradedRefreshText(errors[1]);
+    final calendarFailed = failed('校历');
+    final examsFailed = failed('考试');
+    final gradesFailed = failed('成绩');
+    final prepared = [
+      for (final semester in semesters)
+        if (keepsSemester(semester.name) ||
+            semester.grades.isNotEmpty ||
+            semester.sessions.isNotEmpty ||
+            semester.exams.isNotEmpty ||
+            semester.courses.isNotEmpty)
+          Semester.fromJson(jsonDecode(jsonEncode(semester))),
+    ];
     for (final previous in previousSemesters) {
-      if (!failed && previous.name == semesterName) continue;
-      final index = semesters.indexWhere((item) => item.name == previous.name);
+      final restoreTimetable = timetableFailed || previous.name != semesterName;
+      final index = prepared.indexWhere((item) => item.name == previous.name);
       if (index < 0) {
-        semesters.add(previous);
-      } else {
-        semesters[index].restoreTimetableFrom(previous);
+        if (restoreTimetable || examsFailed || gradesFailed) {
+          prepared.add(Semester.fromJson(jsonDecode(jsonEncode(previous))));
+        }
+        continue;
+      }
+      final current = prepared[index];
+      if (restoreTimetable) current.restoreTimetableFrom(previous);
+      if (calendarFailed || examsFailed || gradesFailed) {
+        current.restoreAcademicDataFrom(previous,
+            calendar: calendarFailed, exams: examsFailed, grades: gradesFailed);
       }
     }
-    semesters.sort((a, b) => b.name.compareTo(a.name));
+    for (final semester in prepared) {
+      final courses = Map.of(semester.courses);
+      semester.courses.clear();
+      for (final course in courses.values) {
+        semester.courses[course.id ?? course.name + course.toString()] = course;
+      }
+    }
+    return prepared..sort(Semester.newestFirst);
   }
 }
 
@@ -102,6 +143,7 @@ void attachEverythingProgress({
   required Map<DateTime, String> specialDates,
   required List<Todo> todos,
   required void Function(EverythingTuple partial) onProgress,
+  TimetableRefreshScope? timetableScope,
 }) {
   var errors = List<String?>.filled(fetches.length, null);
   var done = List<bool>.filled(fetches.length, false);
@@ -130,15 +172,18 @@ void attachEverythingProgress({
       onProgress(Tuple7(
           loginErrorMessages,
           partialErrors,
-          semestersReady
-              ? semesters
-                  .where((e) =>
-                      e.grades.isNotEmpty ||
-                      e.sessions.isNotEmpty ||
-                      e.exams.isNotEmpty ||
-                      e.courses.isNotEmpty)
-                  .toList()
-              : <Semester>[],
+          semestersReady && timetableScope != null
+              ? timetableScope.prepareSemesters(
+                  semesters, errors, fetchSequence)
+              : semestersReady
+                  ? semesters
+                      .where((e) =>
+                          e.grades.isNotEmpty ||
+                          e.sessions.isNotEmpty ||
+                          e.exams.isNotEmpty ||
+                          e.courses.isNotEmpty)
+                      .toList()
+                  : <Semester>[],
           grades,
           majorGrade,
           calendarReady ? specialDates : <DateTime, String>{},

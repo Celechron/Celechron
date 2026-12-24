@@ -718,7 +718,8 @@ class GrsSpider implements Spider {
           fetchSequence: fetchSequenceGrs,
           semesterFetchIndices: const [0, 1, 2, 3, 4, 5],
           loginErrorMessages: loginErrorMessages,
-          semesters: timetableScope == null ? outSemesters : <Semester>[],
+          semesters: outSemesters,
+          timetableScope: timetableScope,
           grades: outGrades,
           majorGrade: outMajorGrade,
           specialDates: outSpecialDates,
@@ -729,7 +730,7 @@ class GrsSpider implements Spider {
     // await一下，等待所有请求完成。然后，删除不包含考试、成绩、课程的空学期
     var fetchErrorMessages = await Future.wait(fetches).whenComplete(() {
       outSemesters.removeWhere((e) =>
-          e.name != timetableScope?.semesterName &&
+          !(timetableScope?.keepsSemester(e.name) ?? false) &&
           e.grades.isEmpty &&
           e.sessions.isEmpty &&
           e.exams.isEmpty &&
@@ -767,14 +768,13 @@ class GrsSpider implements Spider {
       );
     }
 
-    final timetableError = fetchErrorMessages[1];
-    timetableScope?.restoreTimetables(outSemesters,
-        failed:
-            timetableError != null && !isDegradedRefreshText(timetableError));
+    if (timetableScope != null) {
+      final semesters = timetableScope.prepareSemesters(
+          outSemesters, fetchErrorMessages, fetchLabels);
+      return Tuple7(loginErrorMessages, fetchErrorMessages, semesters,
+          outGrades, outMajorGrade, outSpecialDates, outTodos);
+    }
     for (var semester in outSemesters) {
-      if (timetableScope?.previousSemesters.contains(semester) ?? false) {
-        continue;
-      }
       var toRemove = semester.courses.keys.toList();
       var toAdd = semester.courses.values
           .map((e) => MapEntry(e.id ?? e.name + e.toString(), e))

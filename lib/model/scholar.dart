@@ -97,11 +97,10 @@ class Scholar {
 
   Semester get thisSemester {
     if (semesters.length > 1) {
-      if (semesters[1]
-          .periods
-          .last
-          .endTime
-          .isAfter(DateTime.now().subtract(const Duration(days: 14)))) {
+      final recentPeriods = semesters[1].periods;
+      if (recentPeriods.isNotEmpty &&
+          recentPeriods.last.endTime
+              .isAfter(DateTime.now().subtract(const Duration(days: 14)))) {
         return semesters[1];
       } else {
         return semesters[0];
@@ -208,6 +207,7 @@ class Scholar {
         operation: timetableSemester == null
             ? 'refresh'
             : 'refresh-timetable:$timetableSemester',
+        shareForegroundOperation: timetableSemester == null ? null : 'refresh',
         origin: origin,
         refreshId: DiagnosticLogService.instance.currentRefreshId ?? 'unknown',
         action: () async {
@@ -284,6 +284,7 @@ class Scholar {
         ]);
       }
       var wantProgress = useAsyncRefresh || onFetchStatus != null;
+      DateTime? scopedTimetableUpdatedAt;
       return await _spider
               ?.getEverything(
                   timetableScope: timetableScope,
@@ -291,13 +292,22 @@ class Scholar {
                       ? (partial) {
                           if (useAsyncRefresh) {
                             try {
-                              _applyFetchResult(partial, partial: true);
+                              _applyFetchResult(partial,
+                                  partial: true,
+                                  preparedSemesters: timetableScope != null);
                               // 已成功板块立即打上“更新于”时间戳；
                               // 未完成/失败的板块被 updateLastUpdateTime 的
                               // 关键字守卫（“查询进行中”/“查询出错”）拦下
                               if (partial.item1.every((e) => e == null)) {
                                 updateLastUpdateTime(partial.item2,
                                     updateCourse: timetableScope == null);
+                                if (timetableScope != null &&
+                                    partial.item3.isNotEmpty) {
+                                  timetableUpdatedAt[
+                                          timetableScope.semesterName] =
+                                      scopedTimetableUpdatedAt ??=
+                                          DateTime.now();
+                                }
                               }
                               onPartialUpdate();
                             } catch (e) {
@@ -345,11 +355,12 @@ class Scholar {
                     timetableUpdatedAt[semester.name] = now;
                   }
                 } else {
-                  timetableUpdatedAt[timetableScope.semesterName] = now;
+                  timetableUpdatedAt[timetableScope.semesterName] =
+                      scopedTimetableUpdatedAt ?? now;
                 }
               }
             }
-            _applyFetchResult(value);
+            _applyFetchResult(value, preparedSemesters: timetableScope != null);
 
             // 终态补发：最后完成的模块不会触发 onProgress，只能在这里定论
             emitStatuses(value.item2);
@@ -372,7 +383,8 @@ class Scholar {
   // 把一次抓取结果合并进当前对象。partial 为 true 表示异步刷新的中间态：
   // 空数据、有报错或尚未抓完的部分会被 setScholar 的守卫拦下，保留原值；
   // 实践学分成功与否要等全部抓完才能判定，中间态一律保持不变。
-  void _applyFetchResult(EverythingTuple value, {bool partial = false}) {
+  void _applyFetchResult(EverythingTuple value,
+      {bool partial = false, bool preparedSemesters = false}) {
     final tempGrades = <String, List<Grade>>{};
     final courseIdMappingList =
         Get.find<OptionController>(tag: 'optionController').courseIdMappingList;
@@ -405,12 +417,21 @@ class Scholar {
     }
 
     setScholar(value.item2, value.item3, tempGrades, value.item5, value.item6,
-        value.item7, tempPracticeSnapshot);
+        value.item7, tempPracticeSnapshot,
+        preparedSemesters: preparedSemesters,
+        gradesSucceeded: preparedSemesters
+            ? _spider!.fetchLabels.asMap().entries.every((entry) =>
+                !entry.value.contains('成绩') ||
+                (entry.key < value.item2.length &&
+                    value.item2[entry.key] == null))
+            : null);
 
     // 保研成绩，只取第一次
     var netGrades = grades.values.map((e) => e.first);
     if (netGrades.isNotEmpty) {
       gpa = GpaHelper.calculateGpa(netGrades).item1;
+    } else if (preparedSemesters) {
+      gpa = [0.0, 0.0, 0.0, 0.0];
     }
     // 出国成绩，取最高的一次
     var aboardNetGrades = grades.values.map((e) {
@@ -424,6 +445,7 @@ class Scholar {
       credit = result.item2;
     } else {
       credit = 0.0;
+      if (preparedSemesters) aboardGpa = [0.0, 0.0, 0.0, 0.0];
     }
   }
 
@@ -458,7 +480,9 @@ class Scholar {
       List<double> tempMajorGpaAndCredit,
       Map<DateTime, String> tempSpecialDates,
       List<Todo> tempTodos,
-      PracticeScoreSnapshot? tempPracticeSnapshot) {
+      PracticeScoreSnapshot? tempPracticeSnapshot,
+      {bool preparedSemesters = false,
+      bool? gradesSucceeded}) {
     // 各模块独立降级：某一来源失败时保留该模块旧数据，不阻断其它成功结果。
     var errorItems = ["成绩", "主修", "课表", "作业", "实践"];
     var errorResult = [false, false, false, false, false];
@@ -477,13 +501,14 @@ class Scholar {
     if (tempSpecialDates.isNotEmpty) {
       specialDates = tempSpecialDates;
     }
-    if (errorResult[0] == false && tempGrades.isNotEmpty) {
+    if ((gradesSucceeded ?? !errorResult[0]) &&
+        (preparedSemesters || tempGrades.isNotEmpty)) {
       grades = tempGrades;
     }
     if (errorResult[1] == false && tempMajorGpaAndCredit.isNotEmpty) {
       majorGpaAndCredit = tempMajorGpaAndCredit;
     }
-    if (!errorResult[2] && tempSemesters.isNotEmpty) {
+    if ((!errorResult[2] || preparedSemesters) && tempSemesters.isNotEmpty) {
       semesters = tempSemesters;
     } else if (tempSemesters.isNotEmpty) {
       // 降级刷新只合并可用片段，避免不完整新对象覆盖已有课表明细。
@@ -496,7 +521,7 @@ class Scholar {
           semesters[existingIndex].mergePartialFrom(incoming);
         }
       }
-      semesters.sort((a, b) => b.name.compareTo(a.name));
+      semesters.sort(Semester.newestFirst);
     }
     if (errorResult[3] == false) {
       todos = tempTodos;
@@ -631,6 +656,7 @@ class Scholar {
       }
     }
 
+    semesters.sort(Semester.newestFirst);
     grades = {};
     final rawGrades = asStringMap(json['grades']) ?? const {};
     for (final entry in rawGrades.entries) {

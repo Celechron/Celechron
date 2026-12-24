@@ -873,15 +873,11 @@ class ScholarPage extends StatelessWidget {
                                       () => AnimateButton(
                                         text:
                                             '${semester.name.substring(2, 5)}${semester.name.substring(7, 11)}',
-                                        onTap: () {
-                                          _scholarController
-                                              .semesterIndex.value = index;
-                                          _scholarController.semesterIndex
-                                              .refresh();
-                                        },
+                                        onTap: () => _scholarController
+                                            .selectSemester(semester.name),
                                         backgroundColor: _scholarController
-                                                    .semesterIndex.value ==
-                                                index
+                                                    .selectedSemester.name ==
+                                                semester.name
                                             ? CustomCupertinoDynamicColors.cyan
                                             : CupertinoColors.systemFill,
                                       ),
