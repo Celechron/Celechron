@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Celechron
+Comment=View your class schedule and track deadlines at Zhejiang University
+Comment[zh_CN]=查看浙大课表，管理日程和任务
+Exec=celechron
+Icon=celechron
+Terminal=false
+Categories=Education;
+Keywords=ZJU;Timetable;Tasks;Grades;
+Keywords[zh_CN]=浙江大学;浙大;课表;日程;任务;成绩;
+StartupWMClass=xyz.nosig.celechron
